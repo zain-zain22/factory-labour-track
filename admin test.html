@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin Panel</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#f4f5f7;color:#1c1f24;font-size:15px}
+header{background:#fff;border-bottom:1px solid #e3e6eb;padding:14px 16px;position:sticky;top:0}
+header h1{margin:0;font-size:18px}
+main{padding:16px;max-width:1000px;margin:0 auto}
+.card{background:#fff;border:1px solid #e3e6eb;border-radius:12px;padding:16px;margin-bottom:16px}
+.card h2{font-size:16px;margin:0 0 12px}
+input,select{padding:9px;border:1px solid #e3e6eb;border-radius:8px;font-size:14px;max-width:180px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.btn{padding:9px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer}
+.btn.del{background:#dc2626}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.stat{background:#e8efff;border-radius:12px;padding:14px}
+.stat .val{font-size:24px;font-weight:700}
+.stat .lbl,.hint{font-size:13px;color:#6b7280}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid #e3e6eb}
+th{color:#6b7280;font-weight:500}
+.bar{height:12px;background:#e3e6eb;border-radius:6px;overflow:hidden}
+.bar>span{display:block;height:100%;background:#2563eb}
+.bar.done>span{background:#16a34a}
+.good{color:#16a34a}.bad{color:#dc2626}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1c1f24;color:#fff;padding:10px 16px;border-radius:8px;opacity:0;transition:opacity .3s;max-width:90%}
+.toast.show{opacity:1}
+</style></head>
+<body>
+<header><h1>Admin Panel</h1><small id="status">Loading...</small>
+<button class="btn" style="float:right" onclick="load()">Refresh</button></header>
+<main>
+  <div class="stats">
+    <div class="stat"><div class="val" id="kToday">0</div><div class="lbl">Finished sheets today</div></div>
+    <div class="stat"><div class="val" id="kPress">0</div><div class="lbl">Pressing sheets today</div></div>
+    <div class="stat"><div class="val" id="kTarget">0</div><div class="lbl">Daily target</div></div>
+    <div class="stat"><div class="val" id="kRunning">0</div><div class="lbl">Jobs running now</div></div>
+    <div class="stat"><div class="val" id="kHours">0</div><div class="lbl">Hours logged (all)</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Daily target (finished sheets)</h2>
+    <div class="row"><input id="targetVal" type="number" min="1" placeholder="e.g. 50"><button class="btn" id="saveTarget">Save target</button></div>
+    <div class="bar" id="targetBar"><span style="width:0%"></span></div>
+    <div class="hint" id="targetText"></div>
+  </div>
+
+  <div class="card">
+    <h2>Workers and daily wage</h2>
+    <div class="row"><input id="newWorker" placeholder="New worker name"><button class="btn" id="addWorker">Add worker</button></div>
+    <div class="wrap"><table><thead><tr><th>Worker</th><th>Daily wage (₹)</th><th></th><th></th></tr></thead><tbody id="workers"></tbody></table></div>
+  </div>
+
+  <div class="card">
+    <h2>Parties and prices</h2>
+    <div class="row"><input id="newParty" placeholder="Party name"><input id="newPrice" type="number" min="0" placeholder="Price per sheet (₹)"><input id="newOrder" type="number" min="1" placeholder="Order qty"><button class="btn" id="saveParty">Save party</button></div>
+    <div class="wrap"><table><thead><tr><th>Party</th><th>Price per sheet</th><th>Order qty</th><th></th></tr></thead><tbody id="parties"></tbody></table></div>
+  </div>
+
+  <div class="card"><h2>Party-wise project progress</h2><div id="partyList"></div></div>
+  <div class="card"><h2>Running now (all masters)</h2><div id="running"></div></div>
+
+  <div class="card">
+    <h2>Team output (all completed jobs)</h2>
+    <div class="wrap"><table><thead><tr><th>Team</th><th>Department</th><th>Jobs</th><th>Hours</th><th>Sheets</th><th>Sheets/hr</th></tr></thead><tbody id="teamBody"></tbody></table></div>
+  </div>
+
+  <div class="card">
+    <h2>Worker attendance (hours and wage by day)</h2>
+    <div class="wrap"><table><thead><tr><th>Date</th><th>Worker</th><th>Hours</th><th>Daily wage</th></tr></thead><tbody id="attBody"></tbody></table></div>
+  </div>
+
+  <div class="card">
+    <h2>Profit / loss (all completed jobs)</h2>
+    <div class="wrap"><table><thead><tr><th>Party</th><th>Finished sheets</th><th>Revenue</th><th>Labor</th><th>Profit / loss</th></tr></thead><tbody id="profitBody"></tbody></table></div>
+    <p class="hint">Material is supplied by the party, so it is not a cost. Each worker's daily wage is shared among the jobs they worked that day, by hours.</p>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+// Paste your Apps Script Web app URL (ends with /exec) here
+const API = "https://script.google.com/macros/s/AKfycbzRqW1lcbdW6J-0EFGigYHxns9QLAd_RPumK2TzEn9IkZm2_H-wDbuSaY5RNUdzLBoOvQ/exec";
+
+let S = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money = v => Math.round(v).toLocaleString("en-IN");
+function toast(m) { const t = $("toast"); t.textContent = m; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 2500); }
+
+async function call(action, ...args) {
+  const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action, args }) });
+  const j = await r.json();
+  if (!j.ok) { toast(j.error); throw new Error(j.error); }
+  return j.data;
+}
+async function act(action, ...args) { try { await call(action, ...args); await load(); } catch (e) {} }
+
+async function load() {
+  $("status").textContent = "Loading...";
+  try { S = await call("getState"); $("status").textContent = "Updated"; render(); }
+  catch (e) { $("status").textContent = "Could not load"; }
+}
+
+function render() {
+  const finishDept = S.settings.finish_dept || "Packing";
+  const target = Number(S.settings.daily_target) || 50;
+  const wage = {};
+  S.workers.forEach(w => wage[w.name] = Number(w.daily_wage) || 0);
+
+  const finishedToday = S.jobs.filter(j => j.date === S.today && j.dept === finishDept).reduce((a, j) => a + Number(j.sheets), 0);
+  const pct = Math.min(100, Math.round(finishedToday / target * 100));
+  $("kToday").textContent = finishedToday;
+  $("kTarget").textContent = target;
+  $("kPress").textContent = S.jobs.filter(j => j.date === S.today && j.dept === "Pressing").reduce((a, j) => a + Number(j.sheets), 0);
+  $("kRunning").textContent = S.running.length;
+  $("kHours").textContent = S.jobs.reduce((a, j) => a + Number(j.hours) * String(j.team).split(",").length, 0).toFixed(1);
+  $("targetBar").firstElementChild.style.width = pct + "%";
+  $("targetBar").classList.toggle("done", pct >= 100);
+  $("targetText").textContent = `${finishedToday} / ${target} (${pct}%) · ${Math.max(0, target - finishedToday)} sheets to go`;
+
+  $("workers").innerHTML = S.workers.map(w => `
+    <tr><td>${esc(w.name)}</td>
+    <td><input type="number" min="0" id="wage-${esc(w.name)}" value="${wage[w.name]}" style="max-width:120px"></td>
+    <td><button class="btn" data-wage="${esc(w.name)}">Save</button></td>
+    <td><button class="btn del" data-delw="${esc(w.name)}">Remove</button></td></tr>`).join("")
+    || '<tr><td colspan="4" class="hint">No workers yet.</td></tr>';
+
+  $("parties").innerHTML = S.parties.map(p => `
+    <tr><td>${esc(p.party)}</td><td>${p.price_per_sheet}</td><td>${p.order_qty}</td>
+    <td><button class="btn del" data-delp="${esc(p.party)}">Remove</button></td></tr>`).join("")
+    || '<tr><td colspan="4" class="hint">No parties yet.</td></tr>';
+
+  $("running").innerHTML = S.running.length ? S.running.map(j => `
+    <div class="row"><b>${esc(j.party)}</b> · ${esc(j.dept)} · ${esc(j.material)} · Master: ${esc(j.master)} · Team: ${esc(j.team.join(", "))}</div>`).join("")
+    : '<p class="hint">No job is running.</p>';
+
+  const tm = {};
+  S.jobs.forEach(j => {
+    const names = String(j.team).split(",").sort().join(" + ");
+    const key = names + "|" + j.dept;
+    if (!tm[key]) tm[key] = { names, dept: j.dept, n: 0, h: 0, s: 0 };
+    tm[key].n++; tm[key].h += Number(j.hours); tm[key].s += Number(j.sheets);
+  });
+  $("teamBody").innerHTML = Object.values(tm).map(v => `<tr><td>${esc(v.names)}</td><td>${esc(v.dept)}</td><td>${v.n}</td><td>${v.h.toFixed(1)}</td><td>${v.s}</td><td>${v.h ? (v.s / v.h).toFixed(1) : "-"}</td></tr>`).join("")
+    || '<tr><td colspan="6" class="hint">No completed jobs yet.</td></tr>';
+
+  const dayHours = {};
+  S.jobs.forEach(j => String(j.team).split(",").forEach(w => {
+    const k = w + "|" + j.date; dayHours[k] = (dayHours[k] || 0) + Number(j.hours);
+  }));
+  $("attBody").innerHTML = Object.entries(dayHours)
+    .map(([k, h]) => { const [w, d] = k.split("|"); return { w, d, h }; })
+    .sort((a, b) => a.d.localeCompare(b.d) || a.w.localeCompare(b.w))
+    .map(a => `<tr><td>${esc(a.d)}</td><td>${esc(a.w)}</td><td>${a.h.toFixed(2)}</td><td>${wage[a.w] || 0}</td></tr>`).join("")
+    || '<tr><td colspan="4" class="hint">No attendance yet.</td></tr>';
+
+  const rows = {};
+  S.parties.forEach(p => rows[p.party] = { s: 0, rev: 0, lab: 0, price: Number(p.price_per_sheet) || 0 });
+  S.jobs.forEach(j => {
+    if (!rows[j.party]) rows[j.party] = { s: 0, rev: 0, lab: 0, price: 0 };
+    const r = rows[j.party];
+    if (j.dept === finishDept) { r.s += Number(j.sheets); r.rev += Number(j.sheets) * r.price; }
+    String(j.team).split(",").forEach(w => {
+      const day = dayHours[w + "|" + j.date] || 1;
+      r.lab += (wage[w] || 0) * Number(j.hours) / day;
+    });
+  });
+  const T = { s: 0, rev: 0, lab: 0 };
+  const body = Object.entries(rows).map(([p, r]) => {
+    const pl = r.rev - r.lab;
+    T.s += r.s; T.rev += r.rev; T.lab += r.lab;
+    return `<tr><td>${esc(p)}</td><td>${r.s}</td><td>${money(r.rev)}</td><td>${money(r.lab)}</td><td class="${pl >= 0 ? "good" : "bad"}"><b>${money(pl)}</b></td></tr>`;
+  }).join("");
+  renderParties();
+  const tpl = T.rev - T.lab;
+  $("profitBody").innerHTML = body + `<tr><td><b>Total</b></td><td><b>${T.s}</b></td><td><b>${money(T.rev)}</b></td><td><b>${money(T.lab)}</b></td><td class="${tpl >= 0 ? "good" : "bad"}"><b>${money(tpl)}</b></td></tr>`;
+}
+
+function renderParties() {
+  const depts = String(S.settings.departments).split(",");
+  $("partyList").innerHTML = S.parties.map(p => {
+    const q = Number(p.order_qty) || 1;
+    const rows = depts.map(d => {
+      const done = S.jobs.filter(j => j.party === p.party && j.dept === d).reduce((a, j) => a + Number(j.sheets), 0);
+      const pct = Math.min(100, Math.round(done / q * 100));
+      return `<div style="display:grid;grid-template-columns:120px 1fr 90px;gap:10px;align-items:center;font-size:13px;margin:6px 0"><span>${esc(d)}</span><div class="bar ${pct >= 100 ? "done" : ""}"><span style="width:${pct}%"></span></div><span>${done} / ${q}</span></div>`;
+    }).join("");
+    return `<div style="margin-bottom:16px"><b>${esc(p.party)}</b> <span class="hint">· order ${p.order_qty} sheets</span>${rows}</div>`;
+  }).join("") || '<p class="hint">No parties yet.</p>';
+}
+
+$("saveTarget").addEventListener("click", () => {
+  const v = parseInt($("targetVal").value, 10);
+  if (!(v > 0)) return toast("Enter the daily target");
+  act("setSetting", "daily_target", v);
+});
+$("addWorker").addEventListener("click", () => {
+  const n = $("newWorker").value.trim();
+  if (!n) return toast("Enter the worker's name");
+  $("newWorker").value = "";
+  act("addWorker", n);
+});
+$("saveParty").addEventListener("click", () => {
+  const p = $("newParty").value.trim();
+  const price = parseFloat($("newPrice").value), q = parseInt($("newOrder").value, 10);
+  if (!p) return toast("Enter the party name");
+  if (!(price >= 0)) return toast("Enter the price per sheet");
+  if (!(q > 0)) return toast("Enter the order quantity");
+  $("newParty").value = ""; $("newPrice").value = ""; $("newOrder").value = "";
+  act("saveParty", p, price, q);
+});
+document.addEventListener("click", e => {
+  const w = e.target.closest("[data-wage]");
+  if (w) { const n = w.dataset.wage; return act("setWage", n, $("wage-" + n).value || 0); }
+  const dw = e.target.closest("[data-delw]");
+  if (dw) return act("removeWorker", dw.dataset.delw);
+  const dp = e.target.closest("[data-delp]");
+  if (dp) return act("deleteParty", dp.dataset.delp);
+});
+
+load();
+</script>
+</body></html>
