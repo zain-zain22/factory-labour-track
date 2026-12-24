@@ -31,6 +31,7 @@ th{color:#6b7280;font-weight:500}
 <header><h1>Admin Panel</h1><small id="status">Loading...</small>
 <button class="btn" style="float:right" onclick="load()">Refresh</button></header>
 <main>
+  <div class="card"><h2>Report period</h2><div class="row"><select id="period"><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option><option value="all">All time</option></select><input type="date" id="pdate"></div><p class="hint">Today's target and running jobs always show today. Tables below follow the period.</p></div>
   <div class="stats">
     <div class="stat"><div class="val" id="kToday">0</div><div class="lbl">Finished sheets today</div></div>
     <div class="stat"><div class="val" id="kPress">0</div><div class="lbl">Pressing sheets today</div></div>
@@ -68,14 +69,16 @@ th{color:#6b7280;font-weight:500}
 
   <div class="card">
     <h2>Worker attendance (hours and wage by day)</h2>
-    <div class="wrap"><table><thead><tr><th>Date</th><th>Worker</th><th>Hours</th><th>Daily wage</th></tr></thead><tbody id="attBody"></tbody></table></div>
+    <div class="wrap"><table><thead><tr><th>Date</th><th>Worker</th><th>Department</th><th>Hours</th><th>Daily wage</th></tr></thead><tbody id="attBody"></tbody></table></div>
   </div>
 
+  <div class="card"><h2>Recent entries (edit or delete)</h2><div class="wrap"><table><thead><tr><th>Date</th><th>Party</th><th>Dept</th><th>Team</th><th>Sheets</th><th>Hours</th><th></th></tr></thead><tbody id="jobsEdit"></tbody></table></div></div>
   <div class="card">
     <h2>Profit / loss (all completed jobs)</h2>
     <div class="wrap"><table><thead><tr><th>Party</th><th>Finished sheets</th><th>Revenue</th><th>Labor</th><th>Profit / loss</th></tr></thead><tbody id="profitBody"></tbody></table></div>
     <p class="hint">Material is supplied by the party, so it is not a cost. Each worker's daily wage is shared among the jobs they worked that day, by hours.</p>
   </div>
+  <div class="card" id="testCard" style="display:none"><h2>Test sheet only</h2><p class="hint">Clears all job records. Shows only when the Settings tab has test_mode = yes.</p><button class="btn del" id="resetBtn">Reset job records</button></div>
 </main>
 <div class="toast" id="toast"></div>
 <script>
@@ -102,6 +105,31 @@ async function load() {
   catch (e) { $("status").textContent = "Could not load"; }
 }
 
+function weekKey(s) {
+  const d = new Date(s + "T00:00:00");
+  const day = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - day + 3);
+  const y = d.getFullYear();
+  const jan4 = new Date(y, 0, 4);
+  const w = 1 + Math.round(((d - jan4) / 86400000 - 3 + ((jan4.getDay() + 6) % 7)) / 7);
+  return y + "-W" + w;
+}
+function inRange(d) {
+  const p = $("period").value, ref = $("pdate").value || S.today;
+  if (p === "all") return true;
+  if (p === "day") return d === ref;
+  if (p === "month") return d.slice(0, 7) === ref.slice(0, 7);
+  if (p === "year") return d.slice(0, 4) === ref.slice(0, 4);
+  return weekKey(d) === weekKey(ref);
+}
+function jobsIn() { return S.jobs.filter(j => inRange(j.date)); }
+function wageOn(name, date) {
+  const rows = (S.wageLog || []).filter(r => r.name === name && r.date <= date).sort((x, y) => x.date.localeCompare(y.date));
+  if (rows.length) return Number(rows[rows.length - 1].wage) || 0;
+  const w = S.workers.find(x => x.name === name);
+  return w ? Number(w.daily_wage) || 0 : 0;
+}
+
 function render() {
   const finishDept = S.settings.finish_dept || "Packing";
   const target = Number(S.settings.daily_target) || 50;
@@ -114,7 +142,7 @@ function render() {
   $("kTarget").textContent = target;
   $("kPress").textContent = S.jobs.filter(j => j.date === S.today && j.dept === "Pressing").reduce((a, j) => a + Number(j.sheets), 0);
   $("kRunning").textContent = S.running.length;
-  $("kHours").textContent = S.jobs.reduce((a, j) => a + Number(j.hours) * String(j.team).split(",").length, 0).toFixed(1);
+  $("kHours").textContent = jobsIn().reduce((a, j) => a + Number(j.hours) * String(j.team).split(",").length, 0).toFixed(1);
   $("targetBar").firstElementChild.style.width = pct + "%";
   $("targetBar").classList.toggle("done", pct >= 100);
   $("targetText").textContent = `${finishedToday} / ${target} (${pct}%) · ${Math.max(0, target - finishedToday)} sheets to go`;
@@ -136,7 +164,7 @@ function render() {
     : '<p class="hint">No job is running.</p>';
 
   const tm = {};
-  S.jobs.forEach(j => {
+  jobsIn().forEach(j => {
     const names = String(j.team).split(",").sort().join(" + ");
     const key = names + "|" + j.dept;
     if (!tm[key]) tm[key] = { names, dept: j.dept, n: 0, h: 0, s: 0 };
@@ -149,21 +177,25 @@ function render() {
   S.jobs.forEach(j => String(j.team).split(",").forEach(w => {
     const k = w + "|" + j.date; dayHours[k] = (dayHours[k] || 0) + Number(j.hours);
   }));
-  $("attBody").innerHTML = Object.entries(dayHours)
-    .map(([k, h]) => { const [w, d] = k.split("|"); return { w, d, h }; })
-    .sort((a, b) => a.d.localeCompare(b.d) || a.w.localeCompare(b.w))
-    .map(a => `<tr><td>${esc(a.d)}</td><td>${esc(a.w)}</td><td>${a.h.toFixed(2)}</td><td>${wage[a.w] || 0}</td></tr>`).join("")
-    || '<tr><td colspan="4" class="hint">No attendance yet.</td></tr>';
+  const deptHours = {};
+  jobsIn().forEach(j => String(j.team).split(",").forEach(w => {
+    const k = w + "|" + j.date + "|" + j.dept; deptHours[k] = (deptHours[k] || 0) + Number(j.hours);
+  }));
+  $("attBody").innerHTML = Object.entries(deptHours)
+    .map(([k, h]) => { const [w, d, dep] = k.split("|"); return { w, d, dep, h }; })
+    .sort((a, b) => a.d.localeCompare(b.d) || a.w.localeCompare(b.w) || a.dep.localeCompare(b.dep))
+    .map(a => `<tr><td>${esc(a.d)}</td><td>${esc(a.w)}</td><td>${esc(a.dep)}</td><td>${a.h.toFixed(2)}</td><td>${wageOn(a.w, a.d)}</td></tr>`).join("")
+    || '<tr><td colspan="5" class="hint">No attendance yet.</td></tr>';
 
   const rows = {};
   S.parties.forEach(p => rows[p.party] = { s: 0, rev: 0, lab: 0, price: Number(p.price_per_sheet) || 0 });
-  S.jobs.forEach(j => {
+  jobsIn().forEach(j => {
     if (!rows[j.party]) rows[j.party] = { s: 0, rev: 0, lab: 0, price: 0 };
     const r = rows[j.party];
     if (j.dept === finishDept) { r.s += Number(j.sheets); r.rev += Number(j.sheets) * r.price; }
     String(j.team).split(",").forEach(w => {
       const day = dayHours[w + "|" + j.date] || 1;
-      r.lab += (wage[w] || 0) * Number(j.hours) / day;
+      r.lab += wageOn(w, j.date) * Number(j.hours) / day;
     });
   });
   const T = { s: 0, rev: 0, lab: 0 };
@@ -172,6 +204,10 @@ function render() {
     T.s += r.s; T.rev += r.rev; T.lab += r.lab;
     return `<tr><td>${esc(p)}</td><td>${r.s}</td><td>${money(r.rev)}</td><td>${money(r.lab)}</td><td class="${pl >= 0 ? "good" : "bad"}"><b>${money(pl)}</b></td></tr>`;
   }).join("");
+  if (!$("pdate").value) $("pdate").value = S.today;
+  $("testCard").style.display = S.settings.test_mode === "yes" ? "block" : "none";
+  $("jobsEdit").innerHTML = S.jobs.slice(-15).reverse().map(j => `<tr><td>${esc(j.date)}</td><td>${esc(j.party)}</td><td>${esc(j.dept)}</td><td>${esc(String(j.team).split(",").join(", "))}</td><td>${j.sheets}</td><td>${j.hours}</td><td><button class="btn" data-editjob="${esc(j.job_id)}">Edit</button> <button class="btn del" data-deljob="${esc(j.job_id)}">Delete</button></td></tr>`).join("")
+    || '<tr><td colspan="7" class="hint">No entries yet.</td></tr>';
   renderParties();
   const tpl = T.rev - T.lab;
   $("profitBody").innerHTML = body + `<tr><td><b>Total</b></td><td><b>${T.s}</b></td><td><b>${money(T.rev)}</b></td><td><b>${money(T.lab)}</b></td><td class="${tpl >= 0 ? "good" : "bad"}"><b>${money(tpl)}</b></td></tr>`;
@@ -182,7 +218,7 @@ function renderParties() {
   $("partyList").innerHTML = S.parties.map(p => {
     const q = Number(p.order_qty) || 1;
     const rows = depts.map(d => {
-      const done = S.jobs.filter(j => j.party === p.party && j.dept === d).reduce((a, j) => a + Number(j.sheets), 0);
+      const done = jobsIn().filter(j => j.party === p.party && j.dept === d).reduce((a, j) => a + Number(j.sheets), 0);
       const pct = Math.min(100, Math.round(done / q * 100));
       return `<div style="display:grid;grid-template-columns:120px 1fr 90px;gap:10px;align-items:center;font-size:13px;margin:6px 0"><span>${esc(d)}</span><div class="bar ${pct >= 100 ? "done" : ""}"><span style="width:${pct}%"></span></div><span>${done} / ${q}</span></div>`;
     }).join("");
@@ -211,6 +247,15 @@ $("saveParty").addEventListener("click", () => {
   act("saveParty", p, price, q);
 });
 document.addEventListener("click", e => {
+  const ej = e.target.closest("[data-editjob]");
+  if (ej) {
+    const j = S.jobs.find(x => x.job_id === ej.dataset.editjob);
+    const s = prompt("Sheets", j.sheets); if (s === null) return;
+    const h = prompt("Hours", j.hours); if (h === null) return;
+    return act("editJob", j.job_id, Number(s), Number(h));
+  }
+  const dj = e.target.closest("[data-deljob]");
+  if (dj) { if (prompt("Type DELETE to remove this entry") === "DELETE") act("deleteJob", dj.dataset.deljob); return; }
   const w = e.target.closest("[data-wage]");
   if (w) { const n = w.dataset.wage; return act("setWage", n, $("wage-" + n).value || 0); }
   const dw = e.target.closest("[data-delw]");
@@ -219,6 +264,9 @@ document.addEventListener("click", e => {
   if (dp) return act("deleteParty", dp.dataset.delp);
 });
 
+$("period").addEventListener("change", render);
+$("pdate").addEventListener("change", render);
+$("resetBtn").addEventListener("click", () => { const t = prompt("Type RESET to clear all job records"); if (t !== null) act("resetJobs", t); });
 load();
 </script>
 </body></html>
