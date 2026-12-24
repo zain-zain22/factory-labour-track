@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Master Panel</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#f4f5f7;color:#1c1f24;font-size:15px}
+header{background:#fff;border-bottom:1px solid #e3e6eb;padding:14px 16px;position:sticky;top:0}
+header h1{margin:0;font-size:18px}
+main{padding:16px;max-width:900px;margin:0 auto}
+.card{background:#fff;border:1px solid #e3e6eb;border-radius:12px;padding:16px;margin-bottom:16px}
+.card h2{font-size:16px;margin:0 0 12px}
+label{display:block;font-size:13px;color:#6b7280;margin:8px 0 4px}
+select,input{width:100%;padding:10px;border:1px solid #e3e6eb;border-radius:8px;font-size:15px;background:#fff}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.row>*{max-width:170px}
+.checks{display:flex;flex-wrap:wrap;gap:8px}
+.checks label{display:flex;align-items:center;gap:6px;background:#f4f5f7;border:1px solid #e3e6eb;border-radius:8px;padding:8px 10px;margin:0;color:#1c1f24}
+.btn{padding:10px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer}
+.btn.stop{background:#dc2626}
+.btn.full{width:100%;margin-top:12px;padding:13px}
+.job{border:1px solid #e3e6eb;border-radius:12px;padding:12px;margin-bottom:10px}
+.hint,small{color:#6b7280;font-size:13px}
+.pill{display:inline-flex;gap:6px;background:#e8efff;color:#2563eb;border-radius:999px;padding:3px 10px;font-size:13px;margin:2px}
+.pill a{cursor:pointer;font-weight:700;color:#2563eb;text-decoration:none}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid #e3e6eb}
+th{color:#6b7280;font-weight:500}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1c1f24;color:#fff;padding:10px 16px;border-radius:8px;opacity:0;transition:opacity .3s;max-width:90%}
+.toast.show{opacity:1}
+</style></head>
+<body>
+<header><h1>Master Panel</h1><small id="status">Loading...</small>
+<button class="btn" style="float:right" onclick="load()">Refresh</button></header>
+<main>
+  <div class="card"><h2>Your name</h2><select id="who"></select></div>
+  <div class="card">
+    <h2>Start a job</h2>
+    <label>Team members (you are added automatically)</label>
+    <div id="team" class="checks"></div>
+    <label>Party</label><select id="party"></select>
+    <label>Department</label><select id="dept"></select>
+    <label>Material (party supplied)</label><select id="mat"></select>
+    <button class="btn full" id="startBtn">Start job</button>
+  </div>
+  <div class="card"><h2>My running jobs</h2><div id="running"></div></div>
+  <div class="card"><h2>My completed jobs</h2>
+    <div class="wrap"><table><thead><tr><th>Date</th><th>Time</th><th>Team</th><th>Party</th><th>Dept</th><th>Material</th><th>Sheets</th><th>Hours</th></tr></thead><tbody id="done"></tbody></table></div>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+// Paste your Apps Script Web app URL (ends with /exec) here
+const API = "https://script.google.com/macros/s/AKfycbzRqW1lcbdW6J-0EFGigYHxns9QLAd_RPumK2TzEn9IkZm2_H-wDbuSaY5RNUdzLBoOvQ/exec";
+
+let S = null, who = "", filled = false;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const hm = s => { const d = new Date(s); return String(d.getHours()).padStart(2,"0") + ":" + String(d.getMinutes()).padStart(2,"0"); };
+const fmt = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s/3600)}:${String(Math.floor(s%3600/60)).padStart(2,"0")}:${String(s%60).padStart(2,"0")}`; };
+function toast(m) { const t = $("toast"); t.textContent = m; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 2500); }
+
+// Calls the backend. text/plain avoids a CORS preflight, which Apps Script does not answer.
+async function call(action, ...args) {
+  const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action, args }) });
+  const j = await r.json();
+  if (!j.ok) { toast(j.error); throw new Error(j.error); }
+  return j.data;
+}
+
+async function load() {
+  $("status").textContent = "Loading...";
+  try { S = await call("getState"); $("status").textContent = "Updated " + hm(new Date()); render(); }
+  catch (e) { $("status").textContent = "Could not load"; }
+}
+
+function render() {
+  const workers = S.workers.map(w => w.name);
+  if (!workers.includes(who)) who = workers[0] || "";
+  $("who").innerHTML = workers.map(w => `<option ${w === who ? "selected" : ""}>${esc(w)}</option>`).join("");
+  const checked = [...document.querySelectorAll(".wchk:checked")].map(c => c.value);
+  $("team").innerHTML = workers.map(w => `<label><input type="checkbox" class="wchk" value="${esc(w)}" ${checked.includes(w) ? "checked" : ""}> ${esc(w)}</label>`).join("");
+  if (!filled) {
+    $("party").innerHTML = S.parties.map(p => `<option>${esc(p.party)}</option>`).join("");
+    $("dept").innerHTML = String(S.settings.departments).split(",").map(d => `<option>${esc(d)}</option>`).join("");
+    $("mat").innerHTML = String(S.settings.materials).split(",").map(m => `<option>${esc(m)}</option>`).join("");
+    filled = true;
+  }
+  const busy = S.running.flatMap(r => r.team);
+  const free = workers.filter(w => !busy.includes(w));
+  const mine = S.running.filter(r => r.master === who);
+  $("running").innerHTML = mine.length ? mine.map(j => `
+    <div class="job">
+      <div><b>${esc(j.party)}</b> · ${esc(j.dept)} · ${esc(j.material)}<br>
+      <small>Started ${hm(j.started_at)} · elapsed <span class="el" data-s="${new Date(j.started_at).getTime()}">${fmt(Date.now() - new Date(j.started_at))}</span></small>
+      <div style="margin:8px 0">${j.team.map(w => `<span class="pill">${esc(w)}${w === j.master ? " (master)" : ` <a data-rm="${j.job_id}|${esc(w)}">×</a>`}</span>`).join("")}</div>
+      <div class="row"><select id="add-${j.job_id}"><option value="">+ add worker</option>${free.map(w => `<option>${esc(w)}</option>`).join("")}</select>
+      <button class="btn" data-add="${j.job_id}">Add</button></div></div>
+      <div class="row"><input type="number" step="0.25" id="th-${j.job_id}" placeholder="Test hours (optional)">
+      <input type="number" id="sh-${j.job_id}" placeholder="Sheets">
+      <button class="btn stop" data-stop="${j.job_id}">Stop & save</button></div>
+    </div>`).join("") : '<p class="hint">You have no running job.</p>';
+  $("done").innerHTML = S.jobs.filter(j => j.master === who).slice(-8).reverse().map(j => `
+    <tr><td>${esc(j.date)}</td><td>${hm(j.started_at)}–${hm(j.ended_at)}</td><td>${esc(String(j.team).split(",").join(", "))}</td>
+    <td>${esc(j.party)}</td><td>${esc(j.dept)}</td><td>${esc(j.material)}</td><td>${j.sheets}</td><td>${j.hours}</td></tr>`).join("")
+    || '<tr><td colspan="8" class="hint">No completed jobs yet.</td></tr>';
+}
+
+$("who").addEventListener("change", e => { who = e.target.value; render(); });
+$("startBtn").addEventListener("click", async () => {
+  const team = [...document.querySelectorAll(".wchk:checked")].map(c => c.value);
+  try {
+    await call("startJob", { master: who, team, party: $("party").value, dept: $("dept").value, material: $("mat").value });
+    toast("Job started"); await load();
+  } catch (e) {}
+});
+document.addEventListener("click", async e => {
+  try {
+    const stop = e.target.closest("[data-stop]");
+    if (stop) {
+      const id = stop.dataset.stop;
+      const sheets = parseInt($("sh-" + id).value, 10);
+      const th = parseFloat($("th-" + id).value) || 0;
+      if (!(sheets > 0)) return toast("Enter the sheet count");
+      await call("stopJob", id, who, sheets, th); toast("Job saved"); await load(); return;
+    }
+    const add = e.target.closest("[data-add]");
+    if (add) {
+      const id = add.dataset.add, w = $("add-" + id).value;
+      if (!w) return toast("Choose a worker");
+      await call("changeMember", id, who, w, "add"); await load(); return;
+    }
+    const rm = e.target.closest("[data-rm]");
+    if (rm) {
+      const [id, w] = rm.dataset.rm.split("|");
+      await call("changeMember", id, who, w, "remove"); await load();
+    }
+  } catch (err) {}
+});
+setInterval(() => document.querySelectorAll(".el").forEach(el => el.textContent = fmt(Date.now() - +el.dataset.s)), 1000);
+load();
+</script>
+</body></html>
