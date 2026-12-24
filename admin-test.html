@@ -72,13 +72,18 @@ th{color:#6b7280;font-weight:500}
     <div class="wrap"><table><thead><tr><th>Date</th><th>Worker</th><th>Department</th><th>Hours</th><th>Daily wage</th></tr></thead><tbody id="attBody"></tbody></table></div>
   </div>
 
+  <div class="card"><h2>Factory expenses</h2>
+    <div class="row"><input type="date" id="expDate"><input id="expItem" placeholder="Item (glue, electricity...)"><input id="expAmt" type="number" min="0" placeholder="Amount (₹)"><input id="expNote" placeholder="Note (optional)"><button class="btn" id="saveExp">Add expense</button></div>
+    <div class="wrap"><table><thead><tr><th>Date</th><th>Item</th><th>Amount</th><th>Note</th><th></th></tr></thead><tbody id="expBody"></tbody></table></div>
+    <p class="hint">Shared factory costs. They are subtracted from total profit for the chosen period.</p>
+  </div>
   <div class="card"><h2>Recent entries (edit or delete)</h2><div class="wrap"><table><thead><tr><th>Date</th><th>Party</th><th>Dept</th><th>Team</th><th>Sheets</th><th>Hours</th><th></th></tr></thead><tbody id="jobsEdit"></tbody></table></div></div>
   <div class="card">
     <h2>Profit / loss (all completed jobs)</h2>
     <div class="wrap"><table><thead><tr><th>Party</th><th>Finished sheets</th><th>Revenue</th><th>Labor</th><th>Profit / loss</th></tr></thead><tbody id="profitBody"></tbody></table></div>
     <p class="hint">Material is supplied by the party, so it is not a cost. Each worker's daily wage is shared among the jobs they worked that day, by hours.</p>
   </div>
-  <div class="card" id="testCard" style="display:none"><h2>Test sheet only</h2><p class="hint">Clears all job records. Shows only when the Settings tab has test_mode = yes.</p><button class="btn del" id="resetBtn">Reset job records</button></div>
+  <div class="card" id="testCard" style="display:none"><h2>Test sheet only</h2><p class="hint">Clears all job records. Shows only when the Settings tab has test_mode = yes.</p><button class="btn del" id="resetBtn">Reset job records</button> <button class="btn del" id="clearAllBtn">Clear everything (all test data)</button></div>
 </main>
 <div class="toast" id="toast"></div>
 <script>
@@ -205,12 +210,16 @@ function render() {
     return `<tr><td>${esc(p)}</td><td>${r.s}</td><td>${money(r.rev)}</td><td>${money(r.lab)}</td><td class="${pl >= 0 ? "good" : "bad"}"><b>${money(pl)}</b></td></tr>`;
   }).join("");
   if (!$("pdate").value) $("pdate").value = S.today;
+  if (!$("expDate").value) $("expDate").value = S.today;
+  $("expBody").innerHTML = S.expenses.filter(e => inRange(e.date)).slice().reverse().map(e => `<tr><td>${esc(e.date)}</td><td>${esc(e.item)}</td><td>${money(Number(e.amount))}</td><td>${esc(e.note || "")}</td><td><button class="btn del" data-delexp="${e._row}">Delete</button></td></tr>`).join("")
+    || '<tr><td colspan="5" class="hint">No expenses in this period.</td></tr>';
   $("testCard").style.display = S.settings.test_mode === "yes" ? "block" : "none";
   $("jobsEdit").innerHTML = S.jobs.slice(-15).reverse().map(j => `<tr><td>${esc(j.date)}</td><td>${esc(j.party)}</td><td>${esc(j.dept)}</td><td>${esc(String(j.team).split(",").join(", "))}</td><td>${j.sheets}</td><td>${j.hours}</td><td><button class="btn" data-editjob="${esc(j.job_id)}">Edit</button> <button class="btn del" data-deljob="${esc(j.job_id)}">Delete</button></td></tr>`).join("")
     || '<tr><td colspan="7" class="hint">No entries yet.</td></tr>';
   renderParties();
-  const tpl = T.rev - T.lab;
-  $("profitBody").innerHTML = body + `<tr><td><b>Total</b></td><td><b>${T.s}</b></td><td><b>${money(T.rev)}</b></td><td><b>${money(T.lab)}</b></td><td class="${tpl >= 0 ? "good" : "bad"}"><b>${money(tpl)}</b></td></tr>`;
+  const expTotal = S.expenses.filter(e => inRange(e.date)).reduce((a, e) => a + Number(e.amount), 0);
+  const tpl = T.rev - T.lab - expTotal;
+  $("profitBody").innerHTML = body + (expTotal ? `<tr><td>Factory expenses (shared)</td><td></td><td></td><td>${money(expTotal)}</td><td></td></tr>` : "") + `<tr><td><b>Total</b></td><td><b>${T.s}</b></td><td><b>${money(T.rev)}</b></td><td><b>${money(T.lab)}</b></td><td class="${tpl >= 0 ? "good" : "bad"}"><b>${money(tpl)}</b></td></tr>`;
 }
 
 function renderParties() {
@@ -247,6 +256,8 @@ $("saveParty").addEventListener("click", () => {
   act("saveParty", p, price, q);
 });
 document.addEventListener("click", e => {
+  const de = e.target.closest("[data-delexp]");
+  if (de) { if (prompt("Type DELETE to remove this expense") === "DELETE") act("deleteExpense", Number(de.dataset.delexp)); return; }
   const ej = e.target.closest("[data-editjob]");
   if (ej) {
     const j = S.jobs.find(x => x.job_id === ej.dataset.editjob);
@@ -267,6 +278,19 @@ document.addEventListener("click", e => {
 $("period").addEventListener("change", render);
 $("pdate").addEventListener("change", render);
 $("resetBtn").addEventListener("click", () => { const t = prompt("Type RESET to clear all job records"); if (t !== null) act("resetJobs", t); });
+$("saveExp").addEventListener("click", () => {
+  const amt = parseFloat($("expAmt").value);
+  const item = $("expItem").value.trim();
+  if (!item) return toast("Enter the item");
+  if (!(amt > 0)) return toast("Enter the amount");
+  const note = $("expNote").value.trim(), date = $("expDate").value || S.today;
+  $("expItem").value = ""; $("expAmt").value = ""; $("expNote").value = "";
+  act("addExpense", item, amt, note, date);
+});
+$("clearAllBtn").addEventListener("click", () => {
+  const t = prompt("This deletes ALL workers, parties, jobs, wages and expenses in this test sheet. Type RESET ALL to confirm");
+  if (t !== null) act("resetAll", t);
+});
 load();
 </script>
 </body></html>
